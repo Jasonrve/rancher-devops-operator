@@ -52,3 +52,20 @@ env:
   ObserveMethod: watch
   PollingInterval: 2
   CleanupNamespaces: false
+  # Per-Rancher-API-call timeout in seconds (default 30). Prevents 100s default stalls
+  # when a downstream cluster's Rancher agent is disconnected.
+  HttpTimeoutSeconds: 30
+  # Circuit-breaker TTL in seconds (default 60). Once one CRD sees the cluster is
+  # disconnected, all other CRDs targeting that cluster short-circuit until this
+  # window expires or the cluster answers a call successfully.
+  ClusterUnhealthyTtlSeconds: 60
+  # Optional shard filter for running multiple operator replicas, each responsible
+  # for a subset of Rancher clusters. Comma or semicolon separated list of glob
+  # patterns (* and ?), matched case-insensitively against spec.clusterName.
+  # Empty = no filter (reconcile every Project). Examples:
+  #   "*-nprd"           — all non-prod clusters
+  #   "*-prd,*-prod"     — production clusters
+  #   "srm-nprd"         — one specific cluster
+  # When running multiple shards, give each Deployment a unique fullnameOverride
+  # so leader-election leases don't collide.
+  ClusterNameFilter: ''

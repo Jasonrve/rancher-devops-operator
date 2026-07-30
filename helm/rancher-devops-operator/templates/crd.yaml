@@ -132,7 +132,34 @@ spec:
                   description: Timestamp of last successful status update (end of reconcile)
                 errorMessage:
                   type: string
-                  description: Error message if any
+                  description: Error message if any (legacy field; mirrors lastError.message)
+                lastError:
+                  type: object
+                  description: Structured details of the most recent failure. Cleared on successful reconcile.
+                  properties:
+                    message:
+                      type: string
+                      description: Human-friendly error message
+                    category:
+                      type: string
+                      description: 'Error category: Transient, Auth, NotFound, Config, Unknown'
+                    operation:
+                      type: string
+                      description: Operation that failed (e.g. CreateNamespace, GetProject, ShortCircuit)
+                    timestamp:
+                      type: string
+                      format: date-time
+                      description: When the error was observed
+                    httpStatus:
+                      type: integer
+                      description: HTTP status code if the failure was an HTTP response
+                retryCount:
+                  type: integer
+                  description: Number of consecutive failed reconciles. Resets to 0 on success.
+                lastRetryTime:
+                  type: string
+                  format: date-time
+                  description: Time of the most recent failed reconcile attempt
                 configuredMembers:
                   type: array
                   description: List of configured members

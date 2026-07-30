@@ -59,6 +59,47 @@ public class RancherApiService : IRancherApiService
         _httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
     }
 
+    /// <summary>
+    /// Validate a Rancher HTTP response. Reads the body once (up to 8 KB), logs the
+    /// truncated body on failure, and throws a <see cref="RancherApiException"/> with
+    /// full context so the message ends up on the CRD status.
+    /// </summary>
+    private async Task EnsureSuccessOrThrowAsync(
+        HttpResponseMessage response,
+        string operation,
+        string? target,
+        CancellationToken cancellationToken)
+    {
+        if (response.IsSuccessStatusCode) return;
+
+        string body = string.Empty;
+        try
+        {
+            body = await response.Content.ReadAsStringAsync(cancellationToken);
+        }
+        catch
+        {
+            // best effort; the throw below still runs
+        }
+
+        _logger.LogError(
+            "Rancher API {Operation} {Target} failed: {Status} ({StatusCode}). Body: {Body}",
+            operation, target ?? "-", (int)response.StatusCode, response.StatusCode, TruncateForLog(body));
+
+        throw new RancherApiException(
+            operation,
+            target,
+            response.StatusCode,
+            body,
+            RancherApiException.BuildMessage(operation, target, response.StatusCode, body));
+    }
+
+    private static string TruncateForLog(string s, int max = 500)
+    {
+        if (string.IsNullOrEmpty(s)) return string.Empty;
+        return s.Length <= max ? s : s.Substring(0, max) + "…";
+    }
+
     public async Task<string?> GetClusterIdByNameAsync(string clusterName, CancellationToken cancellationToken)
     {
         await EnsureAuthenticatedAsync(cancellationToken);
@@ -68,7 +109,7 @@ public class RancherApiService : IRancherApiService
         {
             _logger.LogDebug("Fetching cluster ID for cluster name: {ClusterName}", clusterName);
             var response = await _httpClient.GetAsync("/v3/clusters", cancellationToken);
-            response.EnsureSuccessStatusCode();
+            await EnsureSuccessOrThrowAsync(response, "ListClusters", clusterName, cancellationToken);
 
             var content = await response.Content.ReadAsStringAsync(cancellationToken);
             var clusterList = JsonSerializer.Deserialize(content, RancherJsonSerializerContext.Default.RancherClusterList);
@@ -110,7 +151,7 @@ public class RancherApiService : IRancherApiService
             var content = new StringContent(jsonContent, Encoding.UTF8, "application/json");
             
             var response = await _httpClient.PostAsync($"/v3/clusters/{clusterId}?action=generateKubeconfig", content, cancellationToken);
-            response.EnsureSuccessStatusCode();
+            await EnsureSuccessOrThrowAsync(response, "GenerateKubeconfig", clusterId, cancellationToken);
 
             var responseContent = await response.Content.ReadAsStringAsync(cancellationToken);
             using var doc = JsonDocument.Parse(responseContent);
@@ -160,7 +201,7 @@ public class RancherApiService : IRancherApiService
             var content = new StringContent(json, Encoding.UTF8, "application/json");
 
             var response = await _httpClient.PostAsync($"/v3/projects", content, cancellationToken);
-            response.EnsureSuccessStatusCode();
+            await EnsureSuccessOrThrowAsync(response, "CreateProject", projectName, cancellationToken);
 
             var responseContent = await response.Content.ReadAsStringAsync(cancellationToken);
             var project = JsonSerializer.Deserialize(responseContent, RancherJsonSerializerContext.Default.RancherProject);
@@ -182,7 +223,7 @@ public class RancherApiService : IRancherApiService
         {
             _logger.LogInformation("Fetching project {ProjectName} in cluster {ClusterId}", projectName, clusterId);
             var response = await _httpClient.GetAsync($"/v3/projects?clusterId={clusterId}", cancellationToken);
-            response.EnsureSuccessStatusCode();
+            await EnsureSuccessOrThrowAsync(response, "ListProjects", $"cluster={clusterId}", cancellationToken);
 
             var content = await response.Content.ReadAsStringAsync(cancellationToken);
             var projectList = JsonSerializer.Deserialize(content, RancherJsonSerializerContext.Default.RancherProjectList);
@@ -219,7 +260,7 @@ public class RancherApiService : IRancherApiService
                 return false;
             }
             var response = await _httpClient.DeleteAsync($"/v3/projects/{projectId}", cancellationToken);
-            response.EnsureSuccessStatusCode();
+            await EnsureSuccessOrThrowAsync(response, "DeleteProject", projectId, cancellationToken);
             _logger.LogInformation("Deleted project {ProjectId}", projectId);
             return true;
         }
@@ -265,12 +306,7 @@ public class RancherApiService : IRancherApiService
 
             // Rancher endpoint: /v3/clusters/{clusterId}/namespaces
             var response = await _httpClient.PostAsync($"/v3/clusters/{clusterIdPart}/namespaces", content, cancellationToken);
-            if (!response.IsSuccessStatusCode)
-            {
-                var errorBody = await response.Content.ReadAsStringAsync(cancellationToken);
-                _logger.LogError("Namespace create failed for {NamespaceName} (project {ProjectId}) status {Status}: {Body}", namespaceName, projectId, (int)response.StatusCode, errorBody);
-                response.EnsureSuccessStatusCode();
-            }
+            await EnsureSuccessOrThrowAsync(response, "CreateNamespace", $"{namespaceName} in project {projectId}", cancellationToken);
 
             var responseContent = await response.Content.ReadAsStringAsync(cancellationToken);
             var ns = JsonSerializer.Deserialize(responseContent, RancherJsonSerializerContext.Default.RancherNamespace);
@@ -295,12 +331,7 @@ public class RancherApiService : IRancherApiService
             var encodedProjectId = Uri.EscapeDataString(projectId);
             // Correct Rancher list endpoint includes cluster path and projectId filter
             var response = await _httpClient.GetAsync($"/v3/clusters/{clusterIdPart}/namespaces?projectId={encodedProjectId}", cancellationToken);
-            if (!response.IsSuccessStatusCode)
-            {
-                var errorBody = await response.Content.ReadAsStringAsync(cancellationToken);
-                _logger.LogError("Namespace list failed for project {ProjectId} status {Status}: {Body}", projectId, (int)response.StatusCode, errorBody);
-                response.EnsureSuccessStatusCode();
-            }
+            await EnsureSuccessOrThrowAsync(response, "ListNamespaces", $"project {projectId}", cancellationToken);
 
             var content = await response.Content.ReadAsStringAsync(cancellationToken);
             var namespaceList = JsonSerializer.Deserialize(content, RancherJsonSerializerContext.Default.RancherNamespaceList);
@@ -321,16 +352,11 @@ public class RancherApiService : IRancherApiService
         {
             _logger.LogDebug("Fetching namespace {NamespaceName} in cluster {ClusterId}", namespaceName, clusterId);
             var response = await _httpClient.GetAsync($"/v3/clusters/{clusterId}/namespaces/{namespaceName}", cancellationToken);
-            if (!response.IsSuccessStatusCode)
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
-                if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
-                {
-                    return null;
-                }
-                var errorBody = await response.Content.ReadAsStringAsync(cancellationToken);
-                _logger.LogError("Namespace get failed for {NamespaceName} status {Status}: {Body}", namespaceName, (int)response.StatusCode, errorBody);
-                response.EnsureSuccessStatusCode();
+                return null;
             }
+            await EnsureSuccessOrThrowAsync(response, "GetNamespace", $"{namespaceName} in cluster {clusterId}", cancellationToken);
 
             var content = await response.Content.ReadAsStringAsync(cancellationToken);
             var ns = JsonSerializer.Deserialize(content, RancherJsonSerializerContext.Default.RancherNamespace);
@@ -378,12 +404,7 @@ public class RancherApiService : IRancherApiService
             var content = new StringContent(json, Encoding.UTF8, "application/json");
 
             var response = await _httpClient.PutAsync($"/v3/clusters/{clusterId}/namespaces/{namespaceName}", content, cancellationToken);
-            if (!response.IsSuccessStatusCode)
-            {
-                var errorBody = await response.Content.ReadAsStringAsync(cancellationToken);
-                _logger.LogError("Namespace update failed for {NamespaceName} status {Status}: {Body}", namespaceName, (int)response.StatusCode, errorBody);
-                response.EnsureSuccessStatusCode();
-            }
+            await EnsureSuccessOrThrowAsync(response, "UpdateNamespaceProject", $"{namespaceName} -> project {newProjectId}", cancellationToken);
 
             var responseContent = await response.Content.ReadAsStringAsync(cancellationToken);
             var updated = JsonSerializer.Deserialize(responseContent, RancherJsonSerializerContext.Default.RancherNamespace);
@@ -422,12 +443,7 @@ public class RancherApiService : IRancherApiService
             var content = new StringContent(json, Encoding.UTF8, "application/json");
 
             var response = await _httpClient.PostAsync($"/v3/clusters/{clusterId}/namespaces/{namespaceName}?action=move", content, cancellationToken);
-            if (!response.IsSuccessStatusCode)
-            {
-                var errorBody = await response.Content.ReadAsStringAsync(cancellationToken);
-                _logger.LogError("Namespace move action failed for {NamespaceName} status {Status}: {Body}", namespaceName, (int)response.StatusCode, errorBody);
-                response.EnsureSuccessStatusCode();
-            }
+            await EnsureSuccessOrThrowAsync(response, "MoveNamespace", $"{namespaceName} in cluster {clusterId}", cancellationToken);
 
             // Verify disassociation
             var verify = await GetNamespaceAsync(clusterId, namespaceName, cancellationToken);
@@ -510,12 +526,7 @@ public class RancherApiService : IRancherApiService
             var json = JsonSerializer.Serialize(updateRequest, RancherJsonSerializerContext.Default.RancherNamespaceRequest);
             var content = new StringContent(json, Encoding.UTF8, "application/json");
             var response = await _httpClient.PutAsync($"/v3/clusters/{clusterId}/namespaces/{namespaceName}", content, cancellationToken);
-            if (!response.IsSuccessStatusCode)
-            {
-                var errorBody = await response.Content.ReadAsStringAsync(cancellationToken);
-                _logger.LogError("Ensure managed-by failed for {NamespaceName} status {Status}: {Body}", namespaceName, (int)response.StatusCode, errorBody);
-                response.EnsureSuccessStatusCode();
-            }
+            await EnsureSuccessOrThrowAsync(response, "EnsureManagedBy", $"{namespaceName} in cluster {clusterId}", cancellationToken);
 
             _logger.LogDebug("Ensured managed-by/created-by annotations for namespace {NamespaceName}", namespaceName);
             return true;
@@ -549,7 +560,7 @@ public class RancherApiService : IRancherApiService
                 return false;
             }
             var response = await _httpClient.DeleteAsync($"/v3/clusters/{clusterId}/namespaces/{namespaceName}", cancellationToken);
-            response.EnsureSuccessStatusCode();
+            await EnsureSuccessOrThrowAsync(response, "DeleteNamespace", $"{namespaceName} in cluster {clusterId}", cancellationToken);
             _logger.LogInformation("Deleted namespace {NamespaceName}", namespaceName);
             return true;
         }
@@ -597,7 +608,7 @@ public class RancherApiService : IRancherApiService
             var content = new StringContent(json, Encoding.UTF8, "application/json");
 
             var response = await _httpClient.PostAsync("/v3/projectRoleTemplateBindings", content, cancellationToken);
-            response.EnsureSuccessStatusCode();
+            await EnsureSuccessOrThrowAsync(response, "AddProjectMember", $"{principalId} in project {projectId} as {role}", cancellationToken);
 
             var responseContent = await response.Content.ReadAsStringAsync(cancellationToken);
             var binding = JsonSerializer.Deserialize(responseContent, RancherJsonSerializerContext.Default.RancherProjectRoleBinding);
@@ -619,7 +630,7 @@ public class RancherApiService : IRancherApiService
         {
             _logger.LogDebug("Fetching members for project {ProjectId}", projectId);
             var response = await _httpClient.GetAsync($"/v3/projectRoleTemplateBindings?projectId={projectId}", cancellationToken);
-            response.EnsureSuccessStatusCode();
+            await EnsureSuccessOrThrowAsync(response, "ListProjectMembers", $"project {projectId}", cancellationToken);
 
             var content = await response.Content.ReadAsStringAsync(cancellationToken);
             var bindingList = JsonSerializer.Deserialize(content, RancherJsonSerializerContext.Default.RancherProjectRoleBindingList);
@@ -640,7 +651,7 @@ public class RancherApiService : IRancherApiService
         {
             _logger.LogInformation("Deleting project member binding {BindingId}", bindingId);
             var response = await _httpClient.DeleteAsync($"/v3/projectRoleTemplateBindings/{bindingId}", cancellationToken);
-            response.EnsureSuccessStatusCode();
+            await EnsureSuccessOrThrowAsync(response, "DeleteProjectMember", bindingId, cancellationToken);
             _logger.LogInformation("Deleted project member binding {BindingId}", bindingId);
             return true;
         }

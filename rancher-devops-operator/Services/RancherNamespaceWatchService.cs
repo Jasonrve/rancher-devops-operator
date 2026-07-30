@@ -20,6 +20,8 @@ public class RancherNamespaceWatchService : BackgroundService
     private readonly IKubernetesClient _kubernetesClient;
     private readonly IRancherApiService _rancherApi;
     private readonly IKubernetesEventService _eventService;
+    private readonly IClusterHealthCache _clusterHealth;
+    private readonly IClusterFilter _clusterFilter;
     private readonly TimeSpan _clusterCheckInterval;
     private readonly TimeSpan _pollingInterval;
     private readonly string _observeMethod;
@@ -41,13 +43,17 @@ public class RancherNamespaceWatchService : BackgroundService
         IConfiguration configuration,
         IKubernetesClient kubernetesClient,
         IRancherApiService rancherApi,
-        IKubernetesEventService eventService)
+        IKubernetesEventService eventService,
+        IClusterHealthCache clusterHealth,
+        IClusterFilter clusterFilter)
     {
         _logger = logger;
         _configuration = configuration;
         _kubernetesClient = kubernetesClient;
         _rancherApi = rancherApi;
         _eventService = eventService;
+        _clusterHealth = clusterHealth;
+        _clusterFilter = clusterFilter;
         
         // Check for new clusters every 5 minutes by default (prefer flat env key, fallback to Rancher:*)
         var intervalMinutes = configuration.GetValue<int>("ClusterCheckInterval",
@@ -132,13 +138,14 @@ public class RancherNamespaceWatchService : BackgroundService
             return;
         }
 
-        // Get all Project CRDs with Observe policy
+        // Get all Project CRDs with Observe policy that this replica owns
         var allProjects = await _kubernetesClient.ListAsync<V1Project>(cancellationToken: stoppingToken);
-        var observeProjects = allProjects.Where(p => 
+        var observeProjects = allProjects.Where(p =>
         {
+            if (!_clusterFilter.Matches(p.Spec.ClusterName)) return false;
             if (p.Spec.ManagementPolicies == null || p.Spec.ManagementPolicies.Count == 0)
                 return false;
-            return p.Spec.ManagementPolicies.Any(policy => 
+            return p.Spec.ManagementPolicies.Any(policy =>
                 string.Equals(policy, "Observe", StringComparison.OrdinalIgnoreCase));
         }).ToList();
 
@@ -161,6 +168,14 @@ public class RancherNamespaceWatchService : BackgroundService
         // Start watches for new clusters
         foreach (var clusterName in clusterNames)
         {
+            // Skip clusters currently marked unhealthy by the circuit breaker — avoid
+            // hammering Rancher with kubeconfig requests for a disconnected cluster.
+            if (_clusterHealth.TryGetUnhealthy(clusterName, out var reason, out _))
+            {
+                _logger.LogDebug("Skipping watch setup for unhealthy cluster {ClusterName}: {Reason}", clusterName, reason);
+                continue;
+            }
+
             lock (_watchesLock)
             {
                 if (_activeWatches.ContainsKey(clusterName))
@@ -256,7 +271,13 @@ public class RancherNamespaceWatchService : BackgroundService
         foreach (var clusterGroup in projectsByCluster)
         {
             var clusterName = clusterGroup.Key;
-            
+
+            if (_clusterHealth.TryGetUnhealthy(clusterName, out var reason, out _))
+            {
+                _logger.LogDebug("Skipping poll for unhealthy cluster {ClusterName}: {Reason}", clusterName, reason);
+                continue;
+            }
+
             ClusterWatch? clusterWatch;
             lock (_watchesLock)
             {
@@ -303,11 +324,12 @@ public class RancherNamespaceWatchService : BackgroundService
     private async Task<List<V1Project>> GetObserveProjectsAsync(CancellationToken cancellationToken)
     {
         var allProjects = await _kubernetesClient.ListAsync<V1Project>(cancellationToken: cancellationToken);
-        return allProjects.Where(p => 
+        return allProjects.Where(p =>
         {
+            if (!_clusterFilter.Matches(p.Spec.ClusterName)) return false;
             if (p.Spec.ManagementPolicies == null || p.Spec.ManagementPolicies.Count == 0)
                 return false;
-            return p.Spec.ManagementPolicies.Any(policy => 
+            return p.Spec.ManagementPolicies.Any(policy =>
                 string.Equals(policy, "Observe", StringComparison.OrdinalIgnoreCase));
         }).ToList();
     }

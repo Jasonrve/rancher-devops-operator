@@ -16,6 +16,8 @@ public class ProjectController : IEntityController<V1Project>
     private readonly IRancherApiService _rancherApi;
     private readonly IKubernetesClient _kubernetesClient;
     private readonly IKubernetesEventService _eventService;
+    private readonly IClusterHealthCache _clusterHealth;
+    private readonly IClusterFilter _clusterFilter;
     private readonly bool _cleanupNamespaces;
 
     public ProjectController(
@@ -23,12 +25,16 @@ public class ProjectController : IEntityController<V1Project>
         IRancherApiService rancherApi,
         IKubernetesClient kubernetesClient,
         IKubernetesEventService eventService,
+        IClusterHealthCache clusterHealth,
+        IClusterFilter clusterFilter,
         IConfiguration configuration)
     {
         _logger = logger;
         _rancherApi = rancherApi;
         _kubernetesClient = kubernetesClient;
         _eventService = eventService;
+        _clusterHealth = clusterHealth;
+        _clusterFilter = clusterFilter;
         // Support both Rancher:CleanupNamespaces and flat CleanupNamespaces
         _cleanupNamespaces = configuration.GetValue<bool>("Rancher:CleanupNamespaces",
             configuration.GetValue<bool>("CleanupNamespaces", false));
@@ -124,8 +130,132 @@ public class ProjectController : IEntityController<V1Project>
         }
     }
 
+    /// <summary>
+    /// Populate CRD status with a classified failure, increment RetryCount, mark the
+    /// downstream cluster unhealthy on Transient errors, and persist the status.
+    /// </summary>
+    private async Task ApplyFailureStatusAsync(
+        V1Project entity,
+        Exception ex,
+        string operation,
+        string errorMetric,
+        CancellationToken cancellationToken)
+    {
+        entity.Status ??= new V1Project.ProjectStatus();
+        var classification = RancherErrorClassifier.Classify(ex, entity.Spec.ClusterName);
+        var now = DateTime.UtcNow;
+
+        entity.Status.Phase = classification.Phase;
+        entity.Status.RetryCount++;
+        entity.Status.LastRetryTime = now;
+        entity.Status.LastReconcileTime = now;
+        entity.Status.LastError = new V1Project.LastErrorInfo
+        {
+            Message = classification.FriendlyMessage,
+            Category = classification.Category.ToString(),
+            Operation = operation,
+            Timestamp = now,
+            HttpStatus = classification.HttpStatus,
+        };
+        entity.Status.ErrorMessage = classification.FriendlyMessage;
+
+        if (classification.Category == RancherErrorClassifier.Category.Transient
+            && !string.IsNullOrEmpty(entity.Spec.ClusterName))
+        {
+            _clusterHealth.MarkUnhealthy(entity.Spec.ClusterName, classification.FriendlyMessage);
+        }
+
+        MetricsService.RecordError(errorMetric);
+
+        if (classification.Category == RancherErrorClassifier.Category.Transient)
+        {
+            _logger.LogWarning("{Op} for {Name} failed [{Category}, retry {Retry}]: {Msg}",
+                operation, entity.Metadata.Name, classification.Category, entity.Status.RetryCount, classification.FriendlyMessage);
+        }
+        else
+        {
+            _logger.LogError(ex, "{Op} for {Name} failed [{Category}, retry {Retry}]: {Msg}",
+                operation, entity.Metadata.Name, classification.Category, entity.Status.RetryCount, classification.FriendlyMessage);
+        }
+
+        try
+        {
+            await UpdateStatusWithRetryAsync(entity, cancellationToken);
+        }
+        catch (Exception statusEx)
+        {
+            _logger.LogWarning(statusEx, "Failed to persist failure status for {Name}", entity.Metadata.Name);
+        }
+    }
+
+    /// <summary>
+    /// Populate CRD status for a hand-built (non-exception) failure (e.g. Rancher returned
+    /// null, custom validation failure). Same structure as <see cref="ApplyFailureStatusAsync"/>.
+    /// </summary>
+    private async Task ApplyFailureStatusAsync(
+        V1Project entity,
+        string category,
+        string phase,
+        string operation,
+        string friendlyMessage,
+        string errorMetric,
+        CancellationToken cancellationToken)
+    {
+        entity.Status ??= new V1Project.ProjectStatus();
+        var now = DateTime.UtcNow;
+
+        entity.Status.Phase = phase;
+        entity.Status.RetryCount++;
+        entity.Status.LastRetryTime = now;
+        entity.Status.LastReconcileTime = now;
+        entity.Status.LastError = new V1Project.LastErrorInfo
+        {
+            Message = friendlyMessage,
+            Category = category,
+            Operation = operation,
+            Timestamp = now,
+            HttpStatus = null,
+        };
+        entity.Status.ErrorMessage = friendlyMessage;
+
+        MetricsService.RecordError(errorMetric);
+        _logger.LogError("{Op} for {Name} failed [{Category}, retry {Retry}]: {Msg}",
+            operation, entity.Metadata.Name, category, entity.Status.RetryCount, friendlyMessage);
+
+        try
+        {
+            await UpdateStatusWithRetryAsync(entity, cancellationToken);
+        }
+        catch (Exception statusEx)
+        {
+            _logger.LogWarning(statusEx, "Failed to persist failure status for {Name}", entity.Metadata.Name);
+        }
+    }
+
+    private void ClearFailureStatus(V1Project entity)
+    {
+        entity.Status ??= new V1Project.ProjectStatus();
+        entity.Status.RetryCount = 0;
+        entity.Status.LastError = null;
+        entity.Status.LastRetryTime = null;
+        entity.Status.ErrorMessage = null;
+        if (!string.IsNullOrEmpty(entity.Spec.ClusterName))
+        {
+            _clusterHealth.MarkHealthy(entity.Spec.ClusterName);
+        }
+    }
+
     public async Task ReconcileAsync(V1Project entity, CancellationToken cancellationToken)
     {
+        // Shard filter: skip CRDs whose spec.clusterName doesn't match this replica's ClusterNameFilter.
+        // Do not touch status — another replica owns this CRD.
+        if (!_clusterFilter.Matches(entity.Spec.ClusterName))
+        {
+            _logger.LogDebug("Skipping {Name}: cluster '{Cluster}' does not match filter [{Filter}]",
+                entity.Metadata.Name, entity.Spec.ClusterName, string.Join(",", _clusterFilter.Patterns));
+            return;
+        }
+
         var stopwatch = Stopwatch.StartNew();
         var success = false;
         
@@ -156,15 +286,37 @@ public class ProjectController : IEntityController<V1Project>
                 entity.Status = new V1Project.ProjectStatus();
             }
 
+            // Circuit breaker: if another CRD just observed this downstream cluster is
+            // disconnected, skip all Rancher API calls until the health cache TTL expires.
+            // Prevents dozens of CRDs each waiting on 30s HTTP timeouts.
+            if (!string.IsNullOrEmpty(entity.Spec.ClusterName)
+                && _clusterHealth.TryGetUnhealthy(entity.Spec.ClusterName, out var unhealthyReason, out var unhealthyUntil))
+            {
+                var shortCircuitMsg = $"Cluster '{entity.Spec.ClusterName}' marked unavailable until {unhealthyUntil:o} — {unhealthyReason}. Skipping reconcile until cluster recovers.";
+                await _eventService.CreateEventAsync(entity, "ClusterUnhealthySkipped", shortCircuitMsg, "Warning", cancellationToken);
+                await ApplyFailureStatusAsync(
+                    entity,
+                    category: "Transient",
+                    phase: "Disconnected",
+                    operation: "ShortCircuit",
+                    friendlyMessage: shortCircuitMsg,
+                    errorMetric: "cluster_short_circuited",
+                    cancellationToken);
+                return;
+            }
+
             var clusterId = await _rancherApi.GetClusterIdByNameAsync(entity.Spec.ClusterName, cancellationToken);
             if (string.IsNullOrEmpty(clusterId))
             {
-                entity.Status.Phase = "Error";
-                entity.Status.ErrorMessage = $"Cluster '{entity.Spec.ClusterName}' not found";
-                await _kubernetesClient.UpdateStatusAsync(entity, cancellationToken);
                 await _eventService.CreateEventAsync(entity, "ClusterNotFound", $"Cluster '{entity.Spec.ClusterName}' not found", "Warning", cancellationToken);
-                _logger.LogError("Cluster not found: {ClusterName}", entity.Spec.ClusterName);
-                MetricsService.RecordError("cluster_not_found");
+                await ApplyFailureStatusAsync(
+                    entity,
+                    category: "NotFound",
+                    phase: "Error",
+                    operation: "GetClusterIdByName",
+                    friendlyMessage: $"Cluster '{entity.Spec.ClusterName}' not found in Rancher. Check spec.clusterName.",
+                    errorMetric: "cluster_not_found",
+                    cancellationToken);
                 return;
             }
             entity.Status.ClusterId = clusterId;
@@ -189,11 +341,15 @@ public class ProjectController : IEntityController<V1Project>
                 var newProject = await _rancherApi.CreateProjectAsync(clusterId, projectName, entity.Spec.Description, cancellationToken);
                 if (newProject == null)
                 {
-                    entity.Status.Phase = "Error";
-                    entity.Status.ErrorMessage = "Failed to create Rancher project";
-                    await _kubernetesClient.UpdateStatusAsync(entity, cancellationToken);
                     await _eventService.CreateEventAsync(entity, "ProjectCreationFailed", "Failed to create Rancher project", "Warning", cancellationToken);
-                    MetricsService.RecordError("project_creation_failed");
+                    await ApplyFailureStatusAsync(
+                        entity,
+                        category: "Unknown",
+                        phase: "Error",
+                        operation: "CreateProject",
+                        friendlyMessage: $"Rancher returned no project when creating '{projectName}' in cluster {clusterId}.",
+                        errorMetric: "project_creation_failed",
+                        cancellationToken);
                     return;
                 }
                 entity.Status.ProjectId = newProject.Id;
@@ -379,12 +535,15 @@ public class ProjectController : IEntityController<V1Project>
                             if (isClaimed)
                             {
                                 var errorMsg = $"Namespace '{namespaceName}' is already claimed by another Project CRD and cannot be moved.";
-                                _logger.LogError(errorMsg);
                                 await _eventService.CreateEventAsync(entity, "NamespaceConflict", errorMsg, "Warning", cancellationToken);
-                                entity.Status.Phase = "Error";
-                                entity.Status.ErrorMessage = errorMsg;
-                                await UpdateStatusWithRetryAsync(entity, cancellationToken);
-                                MetricsService.RecordError("namespace_conflict");
+                                await ApplyFailureStatusAsync(
+                                    entity,
+                                    category: "Config",
+                                    phase: "Error",
+                                    operation: "AssignNamespace",
+                                    friendlyMessage: errorMsg,
+                                    errorMetric: "namespace_conflict",
+                                    cancellationToken);
                                 return;
                             }
                             else
@@ -422,13 +581,19 @@ public class ProjectController : IEntityController<V1Project>
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Failed to process namespace: {Namespace}", originalNamespaceName);
                     await _eventService.CreateEventAsync(entity, "NamespaceProcessingFailed", $"Failed to process namespace: {originalNamespaceName} - {ex.Message}", "Warning", cancellationToken);
-                    entity.Status.Phase = "Error";
-                    entity.Status.ErrorMessage = ex.Message;
-                    await UpdateStatusWithRetryAsync(entity, cancellationToken);
-                    MetricsService.RecordError("namespace_processing_failed");
-                    MetricsService.RecordError("namespace_creation_failed");
+                    await ApplyFailureStatusAsync(
+                        entity,
+                        ex,
+                        operation: $"ProcessNamespace '{originalNamespaceName}'",
+                        errorMetric: "namespace_processing_failed",
+                        cancellationToken);
+                    // Transient errors will retry on next reconcile; bail out of the loop
+                    // so we don't hammer Rancher for every namespace on a dead cluster.
+                    if (entity.Status?.LastError?.Category == "Transient")
+                    {
+                        return;
+                    }
                 }
             }
             MetricsService.ActiveNamespaces.Set(namespaceCount);
@@ -580,7 +745,7 @@ public class ProjectController : IEntityController<V1Project>
                 entity.Status.CreatedTimestamp = now;
             }
             entity.Status.LastUpdatedTimestamp = now;
-            entity.Status.ErrorMessage = null;
+            ClearFailureStatus(entity);
             await _kubernetesClient.UpdateStatusAsync(entity, cancellationToken);
             await _eventService.CreateEventAsync(entity, "ReconcileCompleted", "Successfully reconciled Project", "Normal", cancellationToken);
             _logger.LogInformation("Successfully reconciled Project: {Name}", entity.Metadata.Name);
@@ -588,16 +753,10 @@ public class ProjectController : IEntityController<V1Project>
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error reconciling Project: {Name}", entity.Metadata.Name);
-            await _eventService.CreateEventAsync(entity, "ReconcileFailed", $"Reconciliation failed: {ex.Message}", "Warning", cancellationToken);
+            var classification = RancherErrorClassifier.Classify(ex, entity.Spec.ClusterName);
+            await _eventService.CreateEventAsync(entity, "ReconcileFailed", classification.FriendlyMessage, "Warning", cancellationToken);
             MetricsService.RecordError("reconciliation_failed");
-            if (entity.Status != null)
-            {
-                entity.Status.Phase = "Error";
-                entity.Status.ErrorMessage = ex.Message;
-                entity.Status.LastReconcileTime = DateTime.UtcNow;
-                await _kubernetesClient.UpdateStatusAsync(entity, cancellationToken);
-            }
+            await ApplyFailureStatusAsync(entity, ex, operation: "Reconcile", errorMetric: "reconciliation_failed", cancellationToken);
         }
         finally
         {
@@ -609,6 +768,13 @@ public class ProjectController : IEntityController<V1Project>
 
     public async Task DeletedAsync(V1Project entity, CancellationToken cancellationToken)
     {
+        if (!_clusterFilter.Matches(entity.Spec.ClusterName))
+        {
+            _logger.LogDebug("Skipping delete of {Name}: cluster '{Cluster}' does not match filter [{Filter}]",
+                entity.Metadata.Name, entity.Spec.ClusterName, string.Join(",", _clusterFilter.Patterns));
+            return;
+        }
+
         try
         {
             _logger.LogInformation("Deleting Project: {Name}", entity.Metadata.Name);

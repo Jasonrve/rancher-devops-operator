@@ -127,13 +127,46 @@ public class V1Project : CustomKubernetesEntity<V1Project.ProjectSpec, V1Project
         public DateTime? LastUpdatedTimestamp { get; set; }
 
         /// <summary>
-        /// Error message if any
+        /// Error message if any. Kept for backwards compatibility; mirrors LastError.Message.
         /// </summary>
         public string? ErrorMessage { get; set; }
+
+        /// <summary>
+        /// Structured details of the most recent failure. Cleared on successful reconcile.
+        /// </summary>
+        public LastErrorInfo? LastError { get; set; }
+
+        /// <summary>
+        /// Number of consecutive failed reconciles for this resource. Resets to 0 on success.
+        /// </summary>
+        public int RetryCount { get; set; } = 0;
+
+        /// <summary>
+        /// Time of the most recent failed reconcile attempt. Cleared on success.
+        /// </summary>
+        public DateTime? LastRetryTime { get; set; }
 
         /// <summary>
         /// List of configured members
         /// </summary>
         public List<string> ConfiguredMembers { get; set; } = new();
+    }
+
+    public class LastErrorInfo
+    {
+        /// <summary>Human-friendly error message.</summary>
+        public string Message { get; set; } = string.Empty;
+
+        /// <summary>Error category: Transient, Auth, NotFound, Config, Unknown.</summary>
+        public string Category { get; set; } = "Unknown";
+
+        /// <summary>Operator operation that failed (e.g. CreateNamespace, GetProject).</summary>
+        public string Operation { get; set; } = string.Empty;
+
+        /// <summary>When the error was observed.</summary>
+        public DateTime Timestamp { get; set; }
+
+        /// <summary>HTTP status code if the underlying failure was an HTTP response.</summary>
+        public int? HttpStatus { get; set; }
     }
 }

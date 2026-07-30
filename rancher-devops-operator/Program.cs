@@ -22,8 +22,17 @@ builder.Logging.AddSimpleConsole(options =>
     options.SingleLine = true;
 });
 
+// HTTP timeout for Rancher API calls — default 30s. Prevents 100s default stalls when
+// a downstream cluster's Rancher agent is disconnected.
+var httpTimeoutSeconds = builder.Configuration.GetValue<int>("Rancher:HttpTimeoutSeconds", 30);
+if (httpTimeoutSeconds < 5) httpTimeoutSeconds = 5;
+var httpTimeout = TimeSpan.FromSeconds(httpTimeoutSeconds);
+
 // Add HttpClient for Rancher API
-builder.Services.AddHttpClient("Rancher")
+builder.Services.AddHttpClient("Rancher", client =>
+    {
+        client.Timeout = httpTimeout;
+    })
     .ConfigurePrimaryHttpMessageHandler(() =>
     {
         var handler = new HttpClientHandler();
@@ -36,7 +45,10 @@ builder.Services.AddHttpClient("Rancher")
     });
 
 // Add separate HttpClient for authentication (without Bearer token initially)
-builder.Services.AddHttpClient("RancherAuth")
+builder.Services.AddHttpClient("RancherAuth", client =>
+    {
+        client.Timeout = httpTimeout;
+    })
     .ConfigurePrimaryHttpMessageHandler(() =>
     {
         var handler = new HttpClientHandler();
@@ -49,6 +61,8 @@ builder.Services.AddHttpClient("RancherAuth")
     });
 
 // Register Rancher services
+builder.Services.AddSingleton<IClusterHealthCache, ClusterHealthCache>();
+builder.Services.AddSingleton<IClusterFilter, ClusterFilter>();
 builder.Services.AddSingleton<IRancherAuthService, RancherAuthService>();
 builder.Services.AddSingleton<IRancherApiService, RancherApiService>();
 builder.Services.AddSingleton<IKubernetesEventService, KubernetesEventService>();
@@ -78,6 +92,13 @@ logger.LogInformation("Cluster Check Interval: {ClusterCheckInterval} minutes",
     config.GetValue<int>("ClusterCheckInterval", config.GetValue<int>("Rancher:ClusterCheckInterval", 5)));
 logger.LogInformation("Polling Interval: {PollingInterval} minutes", 
     config.GetValue<int>("PollingInterval", config.GetValue<int>("Rancher:PollingInterval", 2)));
+logger.LogInformation("HTTP Timeout: {HttpTimeoutSeconds}s", httpTimeoutSeconds);
+logger.LogInformation("Cluster Unhealthy TTL: {ClusterUnhealthyTtlSeconds}s",
+    config.GetValue<int>("Rancher:ClusterUnhealthyTtlSeconds", 60));
+var clusterFilterRaw = config.GetValue<string>("Rancher:ClusterNameFilter",
+    config.GetValue<string>("ClusterNameFilter", string.Empty));
+logger.LogInformation("Cluster Name Filter: {ClusterNameFilter}",
+    string.IsNullOrWhiteSpace(clusterFilterRaw) ? "<none — reconciling all clusters>" : clusterFilterRaw);
 logger.LogInformation("Auth Method: {AuthMethod}", 
     !string.IsNullOrEmpty(config.GetValue<string>("Rancher:Token")) ? "Token" : 
     (!string.IsNullOrEmpty(config.GetValue<string>("Rancher:Username")) ? "Username/Password" : "Not configured"));
