@@ -37,8 +37,11 @@ public class ClusterFilter : IClusterFilter
     public ClusterFilter(IConfiguration configuration, ILogger<ClusterFilter> logger)
     {
         _logger = logger;
-        var raw = configuration.GetValue<string>("Rancher:ClusterNameFilter",
-            configuration.GetValue<string>("ClusterNameFilter", string.Empty));
+        // Prefer the nested key, but fall back to the flat env var when the nested
+        // value is missing OR blank (appsettings.json ships "Rancher:ClusterNameFilter": "",
+        // so IConfiguration.GetValue's default-on-missing-key behavior never kicks in here).
+        var nested = configuration["Rancher:ClusterNameFilter"];
+        var raw = string.IsNullOrWhiteSpace(nested) ? configuration["ClusterNameFilter"] : nested;
         _patterns = string.IsNullOrWhiteSpace(raw)
             ? Array.Empty<string>()
             : raw.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);

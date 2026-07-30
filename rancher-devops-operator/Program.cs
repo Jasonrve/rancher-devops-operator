@@ -95,8 +95,8 @@ logger.LogInformation("Polling Interval: {PollingInterval} minutes",
 logger.LogInformation("HTTP Timeout: {HttpTimeoutSeconds}s", httpTimeoutSeconds);
 logger.LogInformation("Cluster Unhealthy TTL: {ClusterUnhealthyTtlSeconds}s",
     config.GetValue<int>("Rancher:ClusterUnhealthyTtlSeconds", 60));
-var clusterFilterRaw = config.GetValue<string>("Rancher:ClusterNameFilter",
-    config.GetValue<string>("ClusterNameFilter", string.Empty));
+var clusterFilterNested = config["Rancher:ClusterNameFilter"];
+var clusterFilterRaw = string.IsNullOrWhiteSpace(clusterFilterNested) ? config["ClusterNameFilter"] : clusterFilterNested;
 logger.LogInformation("Cluster Name Filter: {ClusterNameFilter}",
     string.IsNullOrWhiteSpace(clusterFilterRaw) ? "<none — reconciling all clusters>" : clusterFilterRaw);
 logger.LogInformation("Auth Method: {AuthMethod}", 
