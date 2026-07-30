@@ -1,9 +1,15 @@
 replicaCount: 1
 crd:
-  # Install the Project CRD (cluster-scoped, shared by all shards). Only ONE
+  # Install the Project CRD (cluster-scoped, shared by all shards/releases). Only ONE
   # release should manage it: leave this true on the first install and set it
   # to false on any additional shard releases, otherwise `helm install` fails
   # with an ownership conflict since the CRD name is fixed and not per-release.
+  install: true
+app:
+  # Install the application resources (Deployment, RBAC, Service, Secret, ServiceMonitor).
+  # Set to false to deploy ONLY the CRD (e.g. a dedicated "crds" ArgoCD Application that
+  # installs cluster-scoped resources ahead of / independently from the operator itself).
+  # See examples/argocd/*.yaml for a split CRD/app layout.
   install: true
 image:
   repository: ghcr.io/jasonrve/rancher-devops-operator

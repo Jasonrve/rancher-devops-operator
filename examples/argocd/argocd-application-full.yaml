@@ -1,0 +1,40 @@
+# Example ArgoCD Application: full operator deployment (Deployment, RBAC,
+# Service, Secret) WITHOUT the CRD — assumes rancher-devops-operator-crds
+# (see argocd-application-crds.yaml) already installed it.
+#
+# To run multiple sharded replicas, duplicate this Application per shard with
+# a unique metadata.name / destination.namespace and a complementary
+# env.ClusterNameFilter so each shard owns a disjoint set of clusters
+# (e.g. shard-a: "*-nprd", shard-b: "*-prd,*-prod").
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: rancher-devops-operator
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: default
+  source:
+    repoURL: https://Jasonrve.github.io/rancher-devops-operator
+    chart: rancher-devops-operator
+    targetRevision: 0.5.2
+    helm:
+      values: |
+        crd:
+          install: false
+        fullnameOverride: rancher-devops-operator
+        rancher:
+          url: https://rancher.example.com
+          existingSecret: rancher-devops-operator-rancher
+        env:
+          ClusterNameFilter: '' # e.g. "*-nprd" when running as one of several shards
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: rancher-devops-operator
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

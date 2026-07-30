@@ -1,0 +1,41 @@
+# Example ArgoCD Application: installs ONLY the Project CRD (cluster-scoped).
+#
+# Deploy this once per cluster, ahead of any operator shard(s). Because the CRD
+# is a single cluster-scoped object shared by every shard, only one Application
+# should manage it — every operator Application below must set crd.install=false.
+#
+# The sync-wave (-1) makes ArgoCD apply this before the app-only Application
+# (wave 0) when both are managed by the same ArgoCD project/wave-aware sync.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: rancher-devops-operator-crds
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  project: default
+  source:
+    # Published Helm repo (see docs/index.yaml). Swap for a git source if you
+    # prefer to deploy straight from this repository instead:
+    #   repoURL: https://github.com/Jasonrve/rancher-devops-operator.git
+    #   path: helm/rancher-devops-operator
+    #   targetRevision: main
+    repoURL: https://Jasonrve.github.io/rancher-devops-operator
+    chart: rancher-devops-operator
+    targetRevision: 0.5.2
+    helm:
+      values: |
+        crd:
+          install: true
+        app:
+          install: false
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: rancher-devops-operator
+  syncPolicy:
+    automated:
+      prune: false # never let this Application delete the shared CRD
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
