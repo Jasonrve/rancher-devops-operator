@@ -19,6 +19,7 @@ public class ProjectController : IEntityController<V1Project>
     private readonly IClusterHealthCache _clusterHealth;
     private readonly IClusterFilter _clusterFilter;
     private readonly bool _cleanupNamespaces;
+    private readonly string _instanceName;
 
     public ProjectController(
         ILogger<ProjectController> logger,
@@ -38,6 +39,11 @@ public class ProjectController : IEntityController<V1Project>
         // Support both Rancher:CleanupNamespaces and flat CleanupNamespaces
         _cleanupNamespaces = configuration.GetValue<bool>("Rancher:CleanupNamespaces",
             configuration.GetValue<bool>("CleanupNamespaces", false));
+        // Identifies which operator instance/shard last touched a Project's status.
+        // Defaults to the pod hostname when Rancher:InstanceName isn't set (e.g. local runs).
+        _instanceName = configuration.GetValue<string>("Rancher:InstanceName", string.Empty) is { Length: > 0 } name
+            ? name
+            : Environment.MachineName;
     }
 
     private async Task<bool> IsNamespaceClaimedByOtherCrdAsync(string namespaceName, string currentCrdName, CancellationToken cancellationToken)
@@ -149,6 +155,7 @@ public class ProjectController : IEntityController<V1Project>
         entity.Status.RetryCount++;
         entity.Status.LastRetryTime = now;
         entity.Status.LastReconcileTime = now;
+        entity.Status.ManagedByInstance = _instanceName;
         entity.Status.LastError = new V1Project.LastErrorInfo
         {
             Message = classification.FriendlyMessage,
@@ -208,6 +215,7 @@ public class ProjectController : IEntityController<V1Project>
         entity.Status.RetryCount++;
         entity.Status.LastRetryTime = now;
         entity.Status.LastReconcileTime = now;
+        entity.Status.ManagedByInstance = _instanceName;
         entity.Status.LastError = new V1Project.LastErrorInfo
         {
             Message = friendlyMessage,
@@ -239,6 +247,7 @@ public class ProjectController : IEntityController<V1Project>
         entity.Status.LastError = null;
         entity.Status.LastRetryTime = null;
         entity.Status.ErrorMessage = null;
+        entity.Status.ManagedByInstance = _instanceName;
         if (!string.IsNullOrEmpty(entity.Spec.ClusterName))
         {
             _clusterHealth.MarkHealthy(entity.Spec.ClusterName);

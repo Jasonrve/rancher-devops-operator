@@ -1,4 +1,10 @@
 replicaCount: 1
+crd:
+  # Install the Project CRD (cluster-scoped, shared by all shards). Only ONE
+  # release should manage it: leave this true on the first install and set it
+  # to false on any additional shard releases, otherwise `helm install` fails
+  # with an ownership conflict since the CRD name is fixed and not per-release.
+  install: true
 image:
   repository: ghcr.io/jasonrve/rancher-devops-operator
   pullPolicy: Always
@@ -66,6 +72,9 @@ env:
   #   "*-nprd"           — all non-prod clusters
   #   "*-prd,*-prod"     — production clusters
   #   "srm-nprd"         — one specific cluster
-  # When running multiple shards, give each Deployment a unique fullnameOverride
-  # so leader-election leases don't collide.
+  # To run two shards: install as two separate `helm install` releases with
+  # different release names (or fullnameOverride) and complementary filters,
+  # e.g. shard-a ClusterNameFilter="*-nprd", shard-b ClusterNameFilter="*-prd".
+  # Set crd.install=false on every release after the first — the CRD is a
+  # single cluster-scoped resource shared by all shards.
   ClusterNameFilter: ''

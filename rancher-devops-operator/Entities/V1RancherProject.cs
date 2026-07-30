@@ -150,6 +150,13 @@ public class V1Project : CustomKubernetesEntity<V1Project.ProjectSpec, V1Project
         /// List of configured members
         /// </summary>
         public List<string> ConfiguredMembers { get; set; } = new();
+
+        /// <summary>
+        /// Name of the operator instance/shard (Rancher:InstanceName, defaults to pod hostname)
+        /// that last reconciled this resource. Useful when running multiple sharded replicas
+        /// to confirm which one owns/touched a given Project.
+        /// </summary>
+        public string? ManagedByInstance { get; set; }
     }
 
     public class LastErrorInfo
