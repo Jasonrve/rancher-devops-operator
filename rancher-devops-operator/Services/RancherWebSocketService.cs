@@ -16,6 +16,7 @@ public class RancherWebSocketService : BackgroundService
     private readonly IKubernetesClient _kubernetesClient;
     private readonly IRancherAuthService _authService;
     private readonly IKubernetesEventService _eventService;
+    private readonly IClusterFilter _clusterFilter;
     private ClientWebSocket? _webSocket;
     private readonly string _rancherUrl;
     private readonly TimeSpan _reconnectDelay = TimeSpan.FromSeconds(5);
@@ -25,13 +26,15 @@ public class RancherWebSocketService : BackgroundService
         IConfiguration configuration,
         IKubernetesClient kubernetesClient,
         IRancherAuthService authService,
-        IKubernetesEventService eventService)
+        IKubernetesEventService eventService,
+        IClusterFilter clusterFilter)
     {
         _logger = logger;
         _configuration = configuration;
         _kubernetesClient = kubernetesClient;
         _authService = authService;
         _eventService = eventService;
+        _clusterFilter = clusterFilter;
         _rancherUrl = configuration["Rancher:Url"] ?? "https://rancher.local";
     }
 
@@ -182,6 +185,14 @@ public class RancherWebSocketService : BackgroundService
                 // Check if this CRD manages the project and has Observe enabled
                 if (project.Status?.ProjectId != projectId)
                 {
+                    continue;
+                }
+
+                // Never act on a Project this shard doesn't own.
+                if (!_clusterFilter.Matches(project.Spec.ClusterName))
+                {
+                    _logger.LogDebug("Skipping project {Name}: cluster '{Cluster}' does not match filter [{Filter}]",
+                        project.Metadata.Name, project.Spec.ClusterName, string.Join(",", _clusterFilter.Patterns));
                     continue;
                 }
 

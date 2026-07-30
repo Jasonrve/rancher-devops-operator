@@ -46,7 +46,7 @@ public class ProjectController : IEntityController<V1Project>
             : Environment.MachineName;
     }
 
-    private async Task<bool> IsNamespaceClaimedByOtherCrdAsync(string namespaceName, string currentCrdName, CancellationToken cancellationToken)
+    private async Task<bool> IsNamespaceClaimedByOtherCrdAsync(string namespaceName, string currentCrdName, string clusterName, CancellationToken cancellationToken)
     {
         try
         {
@@ -54,6 +54,13 @@ public class ProjectController : IEntityController<V1Project>
             foreach (var project in allProjects)
             {
                 if (project.Metadata.Name == currentCrdName)
+                    continue;
+
+                // Namespace names are only unique within a single Rancher cluster, and a
+                // shard should never treat clusters outside its filter as a source of truth.
+                if (!string.Equals(project.Spec.ClusterName, clusterName, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!_clusterFilter.Matches(project.Spec.ClusterName))
                     continue;
 
                 if (project.Spec.Namespaces.Any(ns => ns.Equals(namespaceName, StringComparison.OrdinalIgnoreCase)))
@@ -540,7 +547,7 @@ public class ProjectController : IEntityController<V1Project>
                         else if (!string.IsNullOrEmpty(existingNs.ProjectId))
                         {
                             // Namespace is in a different project - check if another CRD claims it
-                            var isClaimed = await IsNamespaceClaimedByOtherCrdAsync(namespaceName, entity.Metadata.Name, cancellationToken);
+                            var isClaimed = await IsNamespaceClaimedByOtherCrdAsync(namespaceName, entity.Metadata.Name, entity.Spec.ClusterName, cancellationToken);
                             if (isClaimed)
                             {
                                 var errorMsg = $"Namespace '{namespaceName}' is already claimed by another Project CRD and cannot be moved.";
