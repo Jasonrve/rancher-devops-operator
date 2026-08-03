@@ -99,6 +99,10 @@ var clusterFilterNested = config["Rancher:ClusterNameFilter"];
 var clusterFilterRaw = string.IsNullOrWhiteSpace(clusterFilterNested) ? config["ClusterNameFilter"] : clusterFilterNested;
 logger.LogInformation("Cluster Name Filter: {ClusterNameFilter}",
     string.IsNullOrWhiteSpace(clusterFilterRaw) ? "<none — reconciling all clusters>" : clusterFilterRaw);
+var clusterExcludeNested = config["Rancher:ClusterNameExcludeFilter"];
+var clusterExcludeRaw = string.IsNullOrWhiteSpace(clusterExcludeNested) ? config["ClusterNameExcludeFilter"] : clusterExcludeNested;
+logger.LogInformation("Cluster Name Exclude Filter: {ClusterNameExcludeFilter}",
+    string.IsNullOrWhiteSpace(clusterExcludeRaw) ? "<none>" : clusterExcludeRaw);
 logger.LogInformation("Auth Method: {AuthMethod}", 
     !string.IsNullOrEmpty(config.GetValue<string>("Rancher:Token")) ? "Token" : 
     (!string.IsNullOrEmpty(config.GetValue<string>("Rancher:Username")) ? "Username/Password" : "Not configured"));

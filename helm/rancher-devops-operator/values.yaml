@@ -84,3 +84,7 @@ env:
   # Set crd.install=false on every release after the first — the CRD is a
   # single cluster-scoped resource shared by all shards.
   ClusterNameFilter: ''
+  # Optional exclude list, same glob syntax as ClusterNameFilter. Exclude wins over
+  # include — a cluster matching both is skipped. Empty = exclude nothing.
+  # e.g. ClusterNameExcludeFilter="*-dr" to reconcile everything except DR clusters.
+  ClusterNameExcludeFilter: ''
