@@ -9,7 +9,7 @@
     "docs:preview": "vitepress preview docs-site"
   },
   "devDependencies": {
-    "@types/node": "^22.15.3",
+    "@types/node": "^26.6.12",
     "playwright": "^1.66.0",
     "vitepress": "^1.6.3"
   }
