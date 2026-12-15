@@ -15,12 +15,12 @@
     <!-- Keep NativeAOT enabled for all RIDs (arm64 will be built natively in CI) -->
 
     <ItemGroup>
-      <PackageReference Include="KubeOps.Abstractions" Version="13.3.6" />
+      <PackageReference Include="KubeOps.Abstractions" Version="15.0.0" />
       <PackageReference Include="KubeOps.Generator" Version="15.0.0">
         <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         <PrivateAssets>all</PrivateAssets>
       </PackageReference>
-      <PackageReference Include="KubeOps.Operator" Version="13.3.6" />
+      <PackageReference Include="KubeOps.Operator" Version="15.0.0" />
       <PackageReference Include="KubernetesClient" Version="21.0.41" />
       <PackageReference Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="11.0.1" />
       <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="11.0.1" />
