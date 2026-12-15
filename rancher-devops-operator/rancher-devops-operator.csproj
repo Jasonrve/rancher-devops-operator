@@ -2,27 +2,28 @@
 
     <PropertyGroup>
       <OutputType>Exe</OutputType>
-      <TargetFramework>net9.0</TargetFramework>
+      <TargetFramework>net10.0</TargetFramework>
       <LangVersion>12.0</LangVersion>
       <Nullable>enable</Nullable>
       <ImplicitUsings>true</ImplicitUsings>
       <IsPackable>false</IsPackable>
       <GenerateDocumentationFile>false</GenerateDocumentationFile>
       <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+      <GenerateOperatorResources>false</GenerateOperatorResources>
     </PropertyGroup>
 
     <!-- Keep NativeAOT enabled for all RIDs (arm64 will be built natively in CI) -->
 
     <ItemGroup>
-      <PackageReference Include="KubeOps.Abstractions" Version="9.11.9" />
-      <PackageReference Include="KubeOps.Generator" Version="9.11.9">
+      <PackageReference Include="KubeOps.Abstractions" Version="13.3.6" />
+      <PackageReference Include="KubeOps.Generator" Version="15.0.0">
         <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         <PrivateAssets>all</PrivateAssets>
       </PackageReference>
-      <PackageReference Include="KubeOps.Operator" Version="9.11.9" />
-      <PackageReference Include="KubernetesClient" Version="18.0.5" />
-      <PackageReference Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="10.0.0" />
-      <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="10.0.0" />
+      <PackageReference Include="KubeOps.Operator" Version="13.3.6" />
+      <PackageReference Include="KubernetesClient" Version="21.0.41" />
+      <PackageReference Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="10.0.16" />
+      <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="10.0.16" />
       <PackageReference Include="Microsoft.Extensions.Http" Version="9.0.0" />
       <PackageReference Include="prometheus-net" Version="8.2.1" />
       <PackageReference Include="prometheus-net.AspNetCore" Version="8.2.1" />
