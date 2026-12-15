@@ -20,7 +20,7 @@
         <img src="https://img.shields.io/badge/Docker-arm64-blue?logo=docker&logoColor=white" alt="Docker arm64 Support Badge">
         <img src="https://img.shields.io/badge/Docker-amd64-blue?logo=docker&logoColor=white" alt="Docker amd64 Support Badge">
         <img src="https://img.shields.io/badge/container_size-57MB-green" alt="Container Size Badge">
-        <img src="https://img.shields.io/badge/.NET-9.0-512BD4?logo=dotnet&logoColor=white" alt=".NET 9 Badge">
+        <img src="https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet&logoColor=white" alt=".NET 10 Badge">
     </p>
 </div>
 
@@ -249,7 +249,7 @@ kubectl describe project my-project
 
 ### Prerequisites
 
-- .NET 9 SDK
+- .NET 10 SDK
 - Docker
 - Kubernetes cluster (k3d, kind, minikube, or real cluster)
 

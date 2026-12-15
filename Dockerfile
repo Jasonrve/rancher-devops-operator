@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:9.0-alpine AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0-alpine AS build
 ARG TARGETARCH
 ARG BUILDPLATFORM
 WORKDIR /operator
@@ -24,7 +24,7 @@ RUN dotnet publish "rancher-devops-operator.csproj" -c Release -o out \
 	/p:TrimMode=partial \
 	-a $TARGETARCH
 
-FROM mcr.microsoft.com/dotnet/runtime-deps:9.0-alpine AS final
+FROM mcr.microsoft.com/dotnet/runtime-deps:11.0-alpine AS final
 ARG TARGETARCH
 ARG BUILDPLATFORM
 WORKDIR /operator
