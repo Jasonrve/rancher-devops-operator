@@ -8,6 +8,9 @@ Thank you for your interest in contributing! Please follow these guidelines to h
 - Ensure your code passes CI/CD and linting.
 - Open a Pull Request with a clear description of your changes.
 
+Dependabot opens weekly dependency update PRs. Review and merge them manually
+only after the CI image and documentation builds pass.
+
 ## Code Style
 - Use clear, descriptive commit messages.
 - Follow .NET and Kubernetes best practices.
