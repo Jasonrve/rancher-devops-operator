@@ -51,7 +51,7 @@ jobs:
           yq -y -i ".image.tag = \"${{ github.event.inputs.version }}\"" helm/rancher-devops-operator/values.yaml
 
       - name: Set up Helm
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@v5
         with:
           version: v3.14.4
 
