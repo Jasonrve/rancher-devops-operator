@@ -1,10 +1,20 @@
 using k8s;
 using k8s.Models;
+using KubeOps.Operator;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using rancher_devops_operator.Controller;
 using rancher_devops_operator.Entities;
 using rancher_devops_operator.Services;
+
+var services = new ServiceCollection();
+var builder = services.AddKubernetesOperator();
+var register = typeof(ProjectController).Assembly.GetType("OperatorBuilderExtensions")?
+    .GetMethod("RegisterComponents") ?? throw new Exception("Component registration is missing.");
+register.Invoke(null, [builder]);
+if (!services.Any(service => service.ImplementationType == typeof(ProjectController)))
+    throw new Exception("Project controller is not registered.");
 
 var controller = new ProjectController(
     NullLogger<ProjectController>.Instance, null!, null!, new Events(),
