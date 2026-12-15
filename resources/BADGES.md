@@ -32,7 +32,7 @@ These badges reflect the current project status and don't need updates:
 - ✅ Container Size: 57MB (measured)
 - ✅ Docker arm64 Support: Enabled in Dockerfile
 - ✅ Docker amd64 Support: Enabled in Dockerfile
-- ✅ .NET 9.0: Project target framework
+- ✅ .NET 10.0: Project target framework
 
 ## Logo Customization
 

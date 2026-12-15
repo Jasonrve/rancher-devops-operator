@@ -1,5 +1,6 @@
 using System.Diagnostics;
-using KubeOps.Abstractions.Controller;
+using KubeOps.Abstractions.Reconciliation;
+using KubeOps.Abstractions.Reconciliation.Controller;
 using KubeOps.Abstractions.Rbac;
 using KubeOps.KubernetesClient;
 using Microsoft.Extensions.Configuration;
@@ -124,7 +125,7 @@ public class ProjectController : IEntityController<V1Project>
         }
     }
 
-    public async Task ReconcileAsync(V1Project entity, CancellationToken cancellationToken)
+    public async Task<ReconciliationResult<V1Project>> ReconcileAsync(V1Project entity, CancellationToken cancellationToken)
     {
         var stopwatch = Stopwatch.StartNew();
         var success = false;
@@ -165,7 +166,7 @@ public class ProjectController : IEntityController<V1Project>
                 await _eventService.CreateEventAsync(entity, "ClusterNotFound", $"Cluster '{entity.Spec.ClusterName}' not found", "Warning", cancellationToken);
                 _logger.LogError("Cluster not found: {ClusterName}", entity.Spec.ClusterName);
                 MetricsService.RecordError("cluster_not_found");
-                return;
+                return ReconciliationResult<V1Project>.Failure(entity, entity.Status.ErrorMessage);
             }
             entity.Status.ClusterId = clusterId;
             await _eventService.CreateEventAsync(entity, "ClusterResolved", $"Resolved cluster '{entity.Spec.ClusterName}' to ID: {clusterId}", "Normal", cancellationToken);
@@ -181,7 +182,7 @@ public class ProjectController : IEntityController<V1Project>
                     _logger.LogInformation("Project {ProjectName} does not exist and Create is not permitted by managementPolicies.", projectName);
                     entity.Status.Phase = "Pending";
                     await _kubernetesClient.UpdateStatusAsync(entity, cancellationToken);
-                    return;
+                    return ReconciliationResult<V1Project>.Success(entity);
                 }
 
                 _logger.LogInformation("Creating new Rancher project: {ProjectName}", projectName);
@@ -194,7 +195,7 @@ public class ProjectController : IEntityController<V1Project>
                     await _kubernetesClient.UpdateStatusAsync(entity, cancellationToken);
                     await _eventService.CreateEventAsync(entity, "ProjectCreationFailed", "Failed to create Rancher project", "Warning", cancellationToken);
                     MetricsService.RecordError("project_creation_failed");
-                    return;
+                    return ReconciliationResult<V1Project>.Failure(entity, entity.Status.ErrorMessage);
                 }
                 entity.Status.ProjectId = newProject.Id;
                 MetricsService.ProjectsCreated.Inc();
@@ -385,7 +386,7 @@ public class ProjectController : IEntityController<V1Project>
                                 entity.Status.ErrorMessage = errorMsg;
                                 await UpdateStatusWithRetryAsync(entity, cancellationToken);
                                 MetricsService.RecordError("namespace_conflict");
-                                return;
+                                return ReconciliationResult<V1Project>.Failure(entity, errorMsg);
                             }
                             else
                             {
@@ -585,6 +586,7 @@ public class ProjectController : IEntityController<V1Project>
             await _eventService.CreateEventAsync(entity, "ReconcileCompleted", "Successfully reconciled Project", "Normal", cancellationToken);
             _logger.LogInformation("Successfully reconciled Project: {Name}", entity.Metadata.Name);
             success = true;
+            return ReconciliationResult<V1Project>.Success(entity);
         }
         catch (Exception ex)
         {
@@ -598,6 +600,7 @@ public class ProjectController : IEntityController<V1Project>
                 entity.Status.LastReconcileTime = DateTime.UtcNow;
                 await _kubernetesClient.UpdateStatusAsync(entity, cancellationToken);
             }
+            return ReconciliationResult<V1Project>.Failure(entity, ex.Message, ex);
         }
         finally
         {
@@ -607,7 +610,7 @@ public class ProjectController : IEntityController<V1Project>
         }
     }
 
-    public async Task DeletedAsync(V1Project entity, CancellationToken cancellationToken)
+    public async Task<ReconciliationResult<V1Project>> DeletedAsync(V1Project entity, CancellationToken cancellationToken)
     {
         try
         {
@@ -628,12 +631,12 @@ public class ProjectController : IEntityController<V1Project>
             if (!allowDelete)
             {
                 _logger.LogInformation("managementPolicies does not include Delete; skipping deletion for {Name}", entity.Metadata.Name);
-                return;
+                return ReconciliationResult<V1Project>.Success(entity);
             }
             if (string.IsNullOrEmpty(entity.Status?.ProjectId))
             {
                 _logger.LogWarning("No project ID found for entity {Name}, skipping deletion", entity.Metadata.Name);
-                return;
+                return ReconciliationResult<V1Project>.Success(entity);
             }
             
             // Handle namespaces on project deletion
@@ -677,12 +680,14 @@ public class ProjectController : IEntityController<V1Project>
             MetricsService.ActiveProjects.Dec();
             await _eventService.CreateEventAsync(entity, "ProjectDeleted", "Successfully deleted Project", "Normal", cancellationToken);
             _logger.LogInformation("Successfully deleted Project: {Name}", entity.Metadata.Name);
+            return ReconciliationResult<V1Project>.Success(entity);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error deleting Project: {Name}", entity.Metadata.Name);
             await _eventService.CreateEventAsync(entity, "DeletionFailed", $"Deletion failed: {ex.Message}", "Warning", cancellationToken);
             MetricsService.RecordError("deletion_failed");
+            return ReconciliationResult<V1Project>.Failure(entity, ex.Message, ex);
         }
     }
 }

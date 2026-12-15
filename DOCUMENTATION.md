@@ -1,7 +1,7 @@
 # Rancher DevOps Operator - Project Summary
 
 ## Overview
-A Kubernetes operator built with .NET 9 and KubeOps for managing Rancher projects and namespaces declaratively using Custom Resource Definitions (CRDs).
+A Kubernetes operator built with .NET 10 and KubeOps for managing Rancher projects and namespaces declaratively using Custom Resource Definitions (CRDs).
 
 ## Key Features
 - **Declarative Project Management**: Define Rancher projects using Kubernetes CRDs
@@ -248,7 +248,7 @@ Workflow features:
 ## Development
 
 ### Prerequisites
-- .NET 9 SDK
+- .NET 10 SDK
 - Docker
 - Kubernetes cluster with Rancher
 
@@ -307,7 +307,7 @@ kubectl describe project my-dev-project
 ## Technical Highlights
 
 ### Performance Notes
-- Uses .NET 9 with source-generated JSON serialization
+- Uses .NET 10 with source-generated JSON serialization
 - Optimized for small container size and quick startup without Native AOT
 
 ### RBAC Configuration
