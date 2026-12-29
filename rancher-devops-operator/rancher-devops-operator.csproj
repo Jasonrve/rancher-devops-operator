@@ -16,7 +16,7 @@
 
     <ItemGroup>
       <PackageReference Include="KubeOps.Abstractions" Version="13.3.6" />
-      <PackageReference Include="KubeOps.Generator" Version="15.0.0">
+      <PackageReference Include="KubeOps.Generator" Version="15.1.0">
         <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         <PrivateAssets>all</PrivateAssets>
       </PackageReference>
